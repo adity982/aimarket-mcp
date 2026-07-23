@@ -11,7 +11,8 @@ import httpx
 import pytest
 
 from aimarket_mcp import server
-from aimarket_mcp.security import sanitize_tool_output, extract_main_text, validate_url
+from aimarket_mcp import security
+from aimarket_mcp.security import extract_main_text, sanitize_tool_output, validate_url
 
 
 def _client():
@@ -112,8 +113,37 @@ def test_extract_main_text_drops_scripts_keeps_prose():
     assert "evil" not in text and "Hello world." in text and "Second para." in text
 
 
-def test_validate_url_rejects_private_and_bad_scheme():
-    for bad in ("http://127.0.0.1/", "http://localhost/", "file:///etc/passwd", "ftp://x/"):
-        with pytest.raises(ValueError):
-            validate_url(bad)
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "http://127.0.0.1/",
+        "http://10.0.0.1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/",
+        "http://localhost/",
+        "file:///etc/passwd",
+        "ftp://example.com/",
+    ],
+)
+def test_validate_url_rejects_private_and_bad_scheme_without_network(bad):
+    with pytest.raises(ValueError):
+        validate_url(bad)
+
+
+def test_validate_url_rejects_hostname_resolving_to_private_address(monkeypatch):
+    def private_lookup(_hostname, _port):
+        return [(2, 1, 6, "", ("10.0.0.8", 0))]
+
+    monkeypatch.setattr(security.socket, "getaddrinfo", private_lookup)
+
+    with pytest.raises(ValueError, match="private/reserved"):
+        validate_url("https://rebind.example/resource")
+
+
+def test_validate_url_allows_public_hostname_without_real_dns(monkeypatch):
+    def public_lookup(_hostname, _port):
+        return [(2, 1, 6, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr(security.socket, "getaddrinfo", public_lookup)
+
     assert validate_url("https://example.com/x") == "https://example.com/x"
